@@ -3,6 +3,7 @@ package com.moneysmart.app.notification
 import android.content.Context
 import com.moneysmart.app.data.local.CategoryOrganizer
 import com.moneysmart.app.data.local.SettingsDataStore
+import com.moneysmart.app.data.local.entity.AccountType
 import com.moneysmart.app.data.local.entity.CategoryType
 import com.moneysmart.app.data.local.entity.NotificationProcessStatus
 import com.moneysmart.app.data.local.entity.RawNotificationEntity
@@ -228,17 +229,23 @@ class NotificationProcessor(
                 appName = raw.appName,
                 packageName = raw.packageName,
                 title = raw.title,
-                text = raw.text
+                text = raw.text,
+                txCurrency = currency
             )
-            var matchedAccount = matchedAiAccount ?: lexSource
-            var sourceVerified = matchedAccount != null && LedgerCalculations.isAccountMentionedInNotification(
-                account = matchedAccount,
+            val aiAccountVerified = matchedAiAccount != null && LedgerCalculations.isAccountMentionedInNotification(
+                account = matchedAiAccount,
                 appName = raw.appName,
                 packageName = raw.packageName,
                 title = raw.title,
                 text = raw.text,
                 allAccounts = accounts
             )
+            var matchedAccount = when {
+                aiAccountVerified -> matchedAiAccount
+                lexSource != null -> lexSource
+                else -> matchedAiAccount
+            }
+            var sourceVerified = aiAccountVerified || lexSource != null
 
             var rawToAccount = if (txType == TransactionType.TRANSFER) {
                 val aiDest = parsed.toAccountId?.let { id ->
@@ -372,7 +379,12 @@ class NotificationProcessor(
                 return ProcessOutcome.Duplicate(duplicate.id)
             }
 
-            val resolvedAccount = matchedAccount ?: accounts.first()
+            val resolvedAccount = matchedAccount
+                ?: accounts.firstOrNull {
+                    it.type == AccountType.BANK && it.currency.equals(currency, ignoreCase = true)
+                }
+                ?: accounts.firstOrNull { it.currency.equals(currency, ignoreCase = true) }
+                ?: accounts.first()
             var accountUnresolved = matchedAccount == null || !sourceVerified
 
             val resolvedToAccount = if (effectiveTxType == TransactionType.TRANSFER) {

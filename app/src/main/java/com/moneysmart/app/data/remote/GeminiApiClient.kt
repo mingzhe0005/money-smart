@@ -427,7 +427,7 @@ class GeminiApiClient(
             } else {
                 """
                 
-                Learned User Spending Habits (strongly prefer matching these past habits for recurring merchants or similar notes):
+                Learned User Spending Habits (prefer matching classification and categoryId for recurring merchants, but NEVER override an account/bank/card explicitly mentioned in the notification; only use a habit's accountId when the notification gives no account clue):
                 $learnedHabitsPrompt
                 """.trimIndent()
             }
@@ -446,7 +446,7 @@ class GeminiApiClient(
                    - Credit card bill payments / repayments from a bank account to a credit card should use classification="TRANSFER" (accountId=source bank, toAccountId=credit card).
                    - Self-transfers, FAST / PayNow / GIRO transfers, and e-wallet top-ups between two accounts in the User Accounts list MUST also use classification="TRANSFER" (accountId=source account, toAccountId=destination account). Never classify an own-account transfer as "INCOME" or "Reimbursement".
                    - Bank cashbacks, rebates, refunds, and personal transfers from an external person paying you back should use classification="INCOME" with the "Reimbursement" category. Sending PayNow/FAST to an external person or merchant uses classification="EXPENSE".
-                3. Infer accountId (and toAccountId if TRANSFER) ONLY when that specific account's name, bank/wallet name, card last 4 digits (last4), or source app explicitly appears in the notification. NEVER guess an unrelated destination or source account (for example, do not pick YouTrip or another wallet/card unless it is explicitly named in the notification) — use null if unclear.
+                3. Infer accountId (and toAccountId if TRANSFER) ONLY when that specific account's name, bank/wallet name, card last 4 digits (last4), or source app explicitly appears in the notification. A learned habit's Account MUST NEVER override the bank/card named in the notification (for example, do not pick YouTrip -- SGD for a POSB/DBS alert). NEVER guess an unrelated destination or source account — use null if unclear.
                 4. Infer categoryId ONLY from the User Categories list (prefer matching a subcategory if appropriate; ensure category type matches EXPENSE/INCOME; use null for TRANSFER or if unsure). Use the Learned User Spending Habits below whenever a merchant/note matches the user's history.
                 5. Extract positive numeric amount (no currency symbol), 3-letter ISO currency code (e.g. USD, SGD, MYR, EUR, GBP, JPY; if currency symbol is ambiguous like "${'$'}", infer from the notification or default to "$baseCurrency"), merchant/counterparty name, and a brief note.
                 6. Output confidence from 0.0 to 1.0 reflecting how certain you are about the classification, amount, and account/category match.

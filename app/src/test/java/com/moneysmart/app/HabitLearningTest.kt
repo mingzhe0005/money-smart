@@ -49,4 +49,58 @@ class HabitLearningTest {
         assertTrue(promptSection.contains("🍿Snacks"))
         assertTrue(promptSection.contains("OCBC"))
     }
+
+    @Test
+    fun suggestPayeesAndNotesPrioritizesPrefixFrequencyRecencyAndPayeeMatch() {
+        val now = 1_700_000_000_000L
+        val txs = listOf(
+            TransactionEntity(
+                id = 1L, type = TransactionType.EXPENSE, amount = 4.5, currency = "SGD",
+                accountId = 1L, categoryId = 10L, merchant = "grabfood", note = "Chicken rice",
+                timestamp = now - 5_000L
+            ),
+            TransactionEntity(
+                id = 2L, type = TransactionType.EXPENSE, amount = 5.5, currency = "SGD",
+                accountId = 1L, categoryId = 10L, merchant = "GrabFood", note = "Lunch bento",
+                timestamp = now - 1_000L
+            ),
+            TransactionEntity(
+                id = 3L, type = TransactionType.EXPENSE, amount = 12.0, currency = "SGD",
+                accountId = 1L, categoryId = 11L, merchant = "McGrab", note = "Supper fries",
+                timestamp = now - 2_000L
+            ),
+            TransactionEntity(
+                id = 4L, type = TransactionType.EXPENSE, amount = 6.0, currency = "SGD",
+                accountId = 1L, categoryId = 12L, merchant = "Starbucks", note = "Iced latte",
+                timestamp = now - 3_000L
+            ),
+            TransactionEntity(
+                id = 5L, type = TransactionType.EXPENSE, amount = 9.0, currency = "SGD",
+                accountId = 1L, categoryId = 10L, merchant = "GrabMart", note = "Milk & fruit",
+                timestamp = now - 4_000L, isDeleted = true
+            )
+        )
+
+        // Prefix match ("GrabFood") ranks ahead of substring match ("McGrab"), deleted ("GrabMart") excluded
+        val payeeSuggestions = HabitLearningEngine.suggestPayees(txs, query = "grab", txType = TransactionType.EXPENSE)
+        assertEquals(listOf("GrabFood", "McGrab"), payeeSuggestions.map { it.text })
+        assertEquals(2, payeeSuggestions.first().count)
+        assertEquals(10L, payeeSuggestions.first().topCategoryId)
+
+        // Exact match is suppressed when query matches the selected text
+        val exactOnly = HabitLearningEngine.suggestPayees(txs, query = "GrabFood", txType = TransactionType.EXPENSE)
+        assertTrue(exactOnly.isEmpty())
+
+        // Empty query returns recent/frequent notes; filtering by merchant prioritizes notes used with that payee
+        val notesForGrab = HabitLearningEngine.suggestNotes(
+            transactions = txs,
+            query = "",
+            merchantFilter = "grabfood",
+            txType = TransactionType.EXPENSE
+        )
+        assertEquals(listOf("Lunch bento", "Chicken rice"), notesForGrab.take(2).map { it.text })
+
+        val noteSearch = HabitLearningEngine.suggestNotes(txs, query = "lat", txType = TransactionType.EXPENSE)
+        assertEquals(listOf("Iced latte"), noteSearch.map { it.text })
+    }
 }

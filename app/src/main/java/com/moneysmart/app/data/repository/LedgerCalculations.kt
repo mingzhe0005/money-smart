@@ -48,6 +48,11 @@ object LedgerCalculations {
         "credit card", "card bill", "card payment"
     )
 
+    private val BANK_ALIASES = mapOf(
+        "posb" to setOf("dbs", "digibank"),
+        "dbs" to setOf("posb", "digibank")
+    )
+
     fun computeBaseAmount(amount: Double, exchangeRateToBase: Double): Double {
         val raw = amount * exchangeRateToBase
         return (raw * 100.0).roundToLong() / 100.0
@@ -325,6 +330,12 @@ object LedgerCalculations {
         ) {
             return 10
         }
+        if (excludeAccount == null) {
+            val hasAliasMatch = candidateTokens.any { token ->
+                BANK_ALIASES[token]?.any { alias -> alias in words } == true
+            }
+            if (hasAliasMatch) return 2
+        }
         return 0
     }
 
@@ -354,12 +365,13 @@ object LedgerCalculations {
         packageName: String,
         title: String,
         text: String,
-        excludeAccount: AccountEntity? = null
+        excludeAccount: AccountEntity? = null,
+        txCurrency: String? = null
     ): AccountEntity? {
         return accounts
             .filter { it.id != excludeAccount?.id }
-            .map { acc ->
-                acc to accountMatchScore(
+            .mapNotNull { acc ->
+                val baseScore = accountMatchScore(
                     account = acc,
                     appName = appName,
                     packageName = packageName,
@@ -368,8 +380,19 @@ object LedgerCalculations {
                     allAccounts = accounts,
                     excludeAccount = excludeAccount
                 )
+                if (baseScore <= 0) {
+                    null
+                } else {
+                    val currencyBonus = if (!txCurrency.isNullOrBlank() &&
+                        acc.currency.equals(txCurrency, ignoreCase = true)
+                    ) {
+                        5
+                    } else {
+                        0
+                    }
+                    acc to (baseScore + currencyBonus)
+                }
             }
-            .filter { it.second > 0 }
             .maxByOrNull { it.second }
             ?.first
     }

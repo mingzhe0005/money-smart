@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -42,6 +43,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +77,8 @@ import com.moneysmart.app.data.local.entity.CategoryType
 import com.moneysmart.app.data.local.entity.TransactionEntity
 import com.moneysmart.app.data.local.entity.TransactionSource
 import com.moneysmart.app.data.local.entity.TransactionType
+import com.moneysmart.app.data.repository.AutocompleteSuggestion
+import com.moneysmart.app.data.repository.HabitLearningEngine
 import com.moneysmart.app.data.repository.LedgerCalculations
 import com.moneysmart.app.ui.components.EspressoPillButton
 import com.moneysmart.app.ui.components.ResponsiveContentBox
@@ -129,6 +134,20 @@ fun AddEditTransactionScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showSplitDialog by remember { mutableStateOf(false) }
     var showLinkRepaymentsDialog by remember { mutableStateOf(false) }
+
+    var merchantFocused by remember { mutableStateOf(false) }
+    var merchantSuggestionsDismissed by remember { mutableStateOf(false) }
+    var noteFocused by remember { mutableStateOf(false) }
+    var noteSuggestionsDismissed by remember { mutableStateOf(false) }
+    var userManuallyPickedCategory by remember { mutableStateOf(false) }
+
+    val categoryNameMap = remember(categories) { categories.associateBy({ it.id }, { it.name }) }
+    val payeeSuggestions = remember(allTransactions, merchant, txType) {
+        HabitLearningEngine.suggestPayees(allTransactions, merchant, txType)
+    }
+    val noteSuggestions = remember(allTransactions, note, merchant, txType) {
+        HabitLearningEngine.suggestNotes(allTransactions, note, merchantFilter = merchant, txType = txType)
+    }
 
     LaunchedEffect(settings.baseCurrency) {
         if (transactionId == null && loadedTx == null) {
@@ -445,7 +464,10 @@ fun AddEditTransactionScreen(
                                     selectedLabel = filteredCategories.firstOrNull { it.first == selectedCategoryId }?.second?.trim()
                                         ?: "Select Category",
                                     options = filteredCategories,
-                                    onSelect = { selectedCategoryId = it }
+                                    onSelect = {
+                                        selectedCategoryId = it
+                                        userManuallyPickedCategory = true
+                                    }
                                 )
                             }
                         }
@@ -463,7 +485,10 @@ fun AddEditTransactionScreen(
                         ) {
                             OutlinedTextField(
                                 value = merchant,
-                                onValueChange = { merchant = it },
+                                onValueChange = {
+                                    merchant = it
+                                    merchantSuggestionsDismissed = false
+                                },
                                 label = {
                                     Text(
                                         if (txType == TransactionType.TRANSFER) {
@@ -478,24 +503,82 @@ fun AddEditTransactionScreen(
                                 trailingIcon = clearFieldIcon(
                                     visible = merchant.isNotEmpty(),
                                     contentDescription = "Clear merchant",
-                                    onClear = { merchant = "" }
+                                    onClear = {
+                                        merchant = ""
+                                        merchantSuggestionsDismissed = false
+                                    }
                                 ),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { state ->
+                                        merchantFocused = state.isFocused
+                                        if (state.isFocused) {
+                                            merchantSuggestionsDismissed = false
+                                        }
+                                    }
                             )
+
+                            if (merchantFocused && !merchantSuggestionsDismissed && payeeSuggestions.isNotEmpty()) {
+                                AutocompleteSuggestionList(
+                                    suggestions = payeeSuggestions,
+                                    secondaryText = { suggestion ->
+                                        suggestion.topCategoryId?.let { categoryNameMap[it] }
+                                    },
+                                    onSelect = { suggestion ->
+                                        merchant = suggestion.text
+                                        merchantSuggestionsDismissed = true
+                                        if (loadedTx == null &&
+                                            !userManuallyPickedCategory &&
+                                            txType != TransactionType.TRANSFER
+                                        ) {
+                                            val catId = suggestion.topCategoryId
+                                            if (catId != null && filteredCategories.any { it.first == catId }) {
+                                                selectedCategoryId = catId
+                                            }
+                                        }
+                                    }
+                                )
+                            }
 
                             OutlinedTextField(
                                 value = note,
-                                onValueChange = { note = it },
+                                onValueChange = {
+                                    note = it
+                                    noteSuggestionsDismissed = false
+                                },
                                 label = { Text("Note") },
                                 maxLines = 3,
                                 shape = RoundedCornerShape(14.dp),
                                 trailingIcon = clearFieldIcon(
                                     visible = note.isNotEmpty(),
                                     contentDescription = "Clear note",
-                                    onClear = { note = "" }
+                                    onClear = {
+                                        note = ""
+                                        noteSuggestionsDismissed = false
+                                    }
                                 ),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { state ->
+                                        noteFocused = state.isFocused
+                                        if (state.isFocused) {
+                                            noteSuggestionsDismissed = false
+                                        }
+                                    }
                             )
+
+                            if (noteFocused && !noteSuggestionsDismissed && noteSuggestions.isNotEmpty()) {
+                                AutocompleteSuggestionList(
+                                    suggestions = noteSuggestions,
+                                    secondaryText = { suggestion ->
+                                        if (suggestion.count > 1) "Used ${suggestion.count}x" else null
+                                    },
+                                    onSelect = { suggestion ->
+                                        note = suggestion.text
+                                        noteSuggestionsDismissed = true
+                                    }
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -963,6 +1046,62 @@ private fun clearFieldIcon(
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun AutocompleteSuggestionList(
+    suggestions: List<AutocompleteSuggestion>,
+    secondaryText: (AutocompleteSuggestion) -> String?,
+    onSelect: (AutocompleteSuggestion) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            suggestions.forEachIndexed { idx, item ->
+                if (idx > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(item) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = item.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val subtitle = secondaryText(item)
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

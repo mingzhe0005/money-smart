@@ -525,4 +525,76 @@ class LedgerAndDedupTest {
             )
         )
     }
+
+    @Test
+    fun posbAndDigibankAlertsMatchPosbInsteadOfYouTripSgd() {
+        val youTripSgd = AccountEntity(id = 1L, name = "YouTrip -- SGD", type = AccountType.E_WALLET, currency = "SGD")
+        val youTripJpy = AccountEntity(id = 2L, name = "YouTrip -- JPY", type = AccountType.E_WALLET, currency = "JPY")
+        val posb = AccountEntity(id = 3L, name = "POSB", type = AccountType.BANK, currency = "SGD")
+        val dbs = AccountEntity(id = 4L, name = "DBS Multiplier", type = AccountType.BANK, currency = "SGD")
+
+        // Unmentioned YouTrip -- SGD must never win over POSB Debit or DBS digibank alerts
+        val posbMatched = LedgerCalculations.findMentionedAccount(
+            accounts = listOf(youTripSgd, posb),
+            appName = "DBS digibank",
+            packageName = "com.dbs.sg.dbsmbanking",
+            title = "Card Transaction",
+            text = "SGD 12.50 spent using POSB Debit Card at NTUC FairPrice.",
+            txCurrency = "SGD"
+        )
+        assertEquals(posb.id, posbMatched?.id)
+
+        // Even when alert only says "DBS digibank" and user only has POSB + YouTrip -- SGD
+        val digibankToPosb = LedgerCalculations.findMentionedAccount(
+            accounts = listOf(youTripSgd, posb),
+            appName = "DBS digibank",
+            packageName = "com.dbs.sg.dbsmbanking",
+            title = "PayLah! / Card Alert",
+            text = "SGD 8.20 paid at Kopitiam.",
+            txCurrency = "SGD"
+        )
+        assertEquals(posb.id, digibankToPosb?.id)
+
+        // When both POSB and DBS Multiplier exist, direct name wins cleanly
+        val dbsMatched = LedgerCalculations.findMentionedAccount(
+            accounts = listOf(posb, dbs, youTripSgd),
+            appName = "DBS digibank",
+            packageName = "com.dbs.sg.dbsmbanking",
+            title = "Card Transaction",
+            text = "SGD 15.00 spent on DBS Multiplier.",
+            txCurrency = "SGD"
+        )
+        assertEquals(dbs.id, dbsMatched?.id)
+
+        val directPosbWithDbsPresent = LedgerCalculations.findMentionedAccount(
+            accounts = listOf(dbs, posb, youTripSgd),
+            appName = "DBS digibank",
+            packageName = "com.dbs.sg.dbsmbanking",
+            title = "Card Transaction",
+            text = "SGD 15.00 spent on POSB Debit.",
+            txCurrency = "SGD"
+        )
+        assertEquals(posb.id, directPosbWithDbsPresent?.id)
+
+        // Multi-currency tie-breaker applies ONLY when account is mentioned (YouTrip)
+        val youTripJpyMatched = LedgerCalculations.findMentionedAccount(
+            accounts = listOf(youTripSgd, youTripJpy, posb),
+            appName = "YouTrip",
+            packageName = "co.youtrip.app",
+            title = "Payment",
+            text = "You paid JPY 1500 at 7-Eleven.",
+            txCurrency = "JPY"
+        )
+        assertEquals(youTripJpy.id, youTripJpyMatched?.id)
+
+        val youTripSgdMatched = LedgerCalculations.findMentionedAccount(
+            accounts = listOf(youTripJpy, youTripSgd, posb),
+            appName = "YouTrip",
+            packageName = "co.youtrip.app",
+            title = "Payment",
+            text = "You paid SGD 9.50 at Uniqlo.",
+            txCurrency = "SGD"
+        )
+        assertEquals(youTripSgd.id, youTripSgdMatched?.id)
+    }
 }

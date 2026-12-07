@@ -15,6 +15,14 @@ data class LearnedHabit(
     val occurrences: Int
 )
 
+data class AutocompleteSuggestion(
+    val text: String,
+    val count: Int,
+    val lastUsedAt: Long,
+    val topCategoryId: Long? = null,
+    val topAccountId: Long? = null
+)
+
 object HabitLearningEngine {
 
     private val ignoreKeywords = setOf(
@@ -124,5 +132,123 @@ object HabitLearningEngine {
         if (cleaned.all { it.isDigit() || it == '.' || it == '-' }) return null
         if (cleaned in ignoreKeywords) return null
         return cleaned.take(40)
+    }
+
+    fun suggestPayees(
+        transactions: List<TransactionEntity>,
+        query: String,
+        txType: TransactionType? = null,
+        limit: Int = 5
+    ): List<AutocompleteSuggestion> {
+        return buildSuggestions(
+            transactions = transactions,
+            query = query,
+            textSelector = { it.merchant },
+            txType = txType,
+            merchantFilter = null,
+            limit = limit
+        )
+    }
+
+    fun suggestNotes(
+        transactions: List<TransactionEntity>,
+        query: String,
+        merchantFilter: String? = null,
+        txType: TransactionType? = null,
+        limit: Int = 5
+    ): List<AutocompleteSuggestion> {
+        return buildSuggestions(
+            transactions = transactions,
+            query = query,
+            textSelector = { it.note },
+            txType = txType,
+            merchantFilter = merchantFilter,
+            limit = limit
+        )
+    }
+
+    private fun buildSuggestions(
+        transactions: List<TransactionEntity>,
+        query: String,
+        textSelector: (TransactionEntity) -> String,
+        txType: TransactionType?,
+        merchantFilter: String?,
+        limit: Int
+    ): List<AutocompleteSuggestion> {
+        val trimmedQuery = query.trim()
+        val lowerQuery = trimmedQuery.lowercase()
+        val normalizedMerchantFilter = merchantFilter?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+        class Bucket(
+            var latestDisplay: String,
+            var count: Int = 0,
+            var lastUsedAt: Long = 0L,
+            var matchesType: Boolean = false,
+            var matchesMerchant: Boolean = false,
+            val categoryCounts: MutableMap<Long, Int> = mutableMapOf(),
+            val accountCounts: MutableMap<Long, Int> = mutableMapOf()
+        )
+
+        val buckets = linkedMapOf<String, Bucket>()
+        for (tx in transactions) {
+            if (tx.isDeleted) continue
+            val rawValue = textSelector(tx).trim()
+            if (rawValue.isEmpty()) continue
+            val key = rawValue.lowercase()
+            val existing = buckets[key]
+            val bucket = if (existing == null) {
+                Bucket(latestDisplay = rawValue, lastUsedAt = tx.timestamp).also { buckets[key] = it }
+            } else {
+                if (tx.timestamp >= existing.lastUsedAt) {
+                    existing.latestDisplay = rawValue
+                    existing.lastUsedAt = tx.timestamp
+                }
+                existing
+            }
+            bucket.count++
+            if (txType != null && tx.type == txType) {
+                bucket.matchesType = true
+            }
+            if (normalizedMerchantFilter != null &&
+                tx.merchant.trim().lowercase() == normalizedMerchantFilter
+            ) {
+                bucket.matchesMerchant = true
+            }
+            val shouldCountMeta = txType == null || tx.type == txType
+            if (shouldCountMeta) {
+                tx.categoryId?.let { cid ->
+                    bucket.categoryCounts[cid] = (bucket.categoryCounts[cid] ?: 0) + 1
+                }
+                bucket.accountCounts[tx.accountId] = (bucket.accountCounts[tx.accountId] ?: 0) + 1
+            }
+        }
+
+        return buckets.entries
+            .asSequence()
+            .filter { (key, _) ->
+                if (lowerQuery.isEmpty()) {
+                    true
+                } else {
+                    key.contains(lowerQuery) && key != lowerQuery
+                }
+            }
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Bucket>> { it.value.matchesMerchant }
+                    .thenByDescending { it.value.matchesType }
+                    .thenByDescending { lowerQuery.isNotEmpty() && it.key.startsWith(lowerQuery) }
+                    .thenByDescending { it.value.count }
+                    .thenByDescending { it.value.lastUsedAt }
+            )
+            .take(limit)
+            .map { (_, b) ->
+                AutocompleteSuggestion(
+                    text = b.latestDisplay,
+                    count = b.count,
+                    lastUsedAt = b.lastUsedAt,
+                    topCategoryId = b.categoryCounts.maxByOrNull { it.value }?.key,
+                    topAccountId = b.accountCounts.maxByOrNull { it.value }?.key
+                )
+            }
+            .toList()
     }
 }
