@@ -168,6 +168,7 @@ class GeminiParserTest {
             learnedHabitsPrompt = "- \"fairprice\" -> EXPENSE, Category=\"Groceries\" (id=2), Account=\"YouTrip\" (id=3) [4x]"
         )
         assertTrue(prompt.contains("Never classify an own-account transfer as \"INCOME\" or \"Reimbursement\""))
+        assertTrue(prompt.contains("Transaction summaries, 24-hour/daily/weekly/monthly recaps or digest emails"))
         assertTrue(prompt.contains("NEVER override an account/bank/card explicitly mentioned in the notification"))
         assertTrue(prompt.contains("A learned habit's Account MUST NEVER override the bank/card named in the notification"))
         assertTrue(prompt.contains("NEVER guess an unrelated destination or source account"))

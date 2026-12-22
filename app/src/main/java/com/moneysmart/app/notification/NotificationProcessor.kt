@@ -72,6 +72,18 @@ class NotificationProcessor(
         title: String,
         text: String
     ): Result<Pair<AiParsedNotification, String>> {
+        val summaryReason = detectSummaryOrDigestReason(appName, title, text)
+        if (summaryReason != null) {
+            val ignored = AiParsedNotification(
+                isFinancialTransaction = false,
+                classification = "IGNORE",
+                confidence = 1.0f,
+                reason = summaryReason
+            )
+            return Result.success(
+                ignored to "{\"isFinancialTransaction\":false,\"classification\":\"IGNORE\",\"reason\":\"$summaryReason\"}"
+            )
+        }
         val settings = settingsDataStore.getCurrentSettings()
         val accounts = repository.getActiveAccounts()
         val categories = repository.getAllCategories()
@@ -117,6 +129,17 @@ class NotificationProcessor(
             raw.status == NotificationProcessStatus.IGNORED
         ) {
             return ProcessOutcome.Ignored("Already processed (${raw.status.displayName}).")
+        }
+
+        val summaryReason = detectSummaryOrDigestReason(raw.appName, raw.title, raw.text)
+        if (summaryReason != null) {
+            repository.updateRawNotification(
+                raw.copy(
+                    status = NotificationProcessStatus.IGNORED,
+                    errorMessage = summaryReason
+                )
+            )
+            return ProcessOutcome.Ignored(summaryReason)
         }
 
         val settings = settingsDataStore.getCurrentSettings()
@@ -488,8 +511,66 @@ class NotificationProcessor(
     }
 
     companion object {
+        private const val SUMMARY_IGNORE_REASON =
+            "Ignored periodic transaction summary/digest to prevent double counting."
+
+        private val SUMMARY_DIGEST_PHRASES = listOf(
+            "summary of your recent",
+            "summary of your online purchases",
+            "summary of your transactions",
+            "summary of your card transactions",
+            "summary of your purchases",
+            "summary of your spending",
+            "here's a summary of your",
+            "here is a summary of your",
+            "review your latest transactions",
+            "daily transaction summary",
+            "weekly transaction summary",
+            "monthly transaction summary",
+            "daily spending summary",
+            "weekly spending summary",
+            "monthly spending summary",
+            "recent transactions summary",
+            "daily summary of",
+            "transaction digest",
+            "spending digest",
+            "daily digest",
+            "weekly digest",
+            "e-statement is ready",
+            "estatement is ready",
+            "statement is ready",
+            "monthly statement",
+            "account statement",
+            "card statement"
+        )
+
         private val INCOMING_ONLY_CUES = listOf("received", "credited", "deposited", "sent you", "paid you")
         private val OUTGOING_CUES = listOf("transferred", "debited", "deducted", "charged", "paid to", "sent to")
+
+        fun detectSummaryOrDigestReason(appName: String, title: String, text: String): String? {
+            val normalized = "$title $text"
+                .replace('\u2019', '\'')
+                .replace('\u2018', '\'')
+                .lowercase()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (normalized.isEmpty()) return null
+
+            if (SUMMARY_DIGEST_PHRASES.any { normalized.contains(it) }) {
+                return SUMMARY_IGNORE_REASON
+            }
+
+            val hasLast24Hours = normalized.contains("in the last 24 hours") ||
+                normalized.contains("in the past 24 hours")
+            val hasRecapTerm = normalized.contains("summary") ||
+                normalized.contains("transactions") ||
+                normalized.contains("purchases") ||
+                normalized.contains("withdrawals")
+            if (hasLast24Hours && hasRecapTerm) {
+                return SUMMARY_IGNORE_REASON
+            }
+            return null
+        }
 
         fun isLikelyIncomingOnlyAlert(title: String, text: String): Boolean {
             val lower = "$title $text".lowercase()

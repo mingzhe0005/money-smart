@@ -442,6 +442,7 @@ class GeminiApiClient(
                    - Promotional ads, cashback marketing offers, discount coupons
                    - Declined, failed, or cancelled payment attempts
                    - General balance reminders or statements with no transaction event
+                   - Transaction summaries, 24-hour/daily/weekly/monthly recaps or digest emails (e.g. YouTrip "Summary of your recent online purchases & ATM withdrawals", bank e-statements, or roundups listing past transactions that were already alerted in real time)
                 2. Otherwise, set isFinancialTransaction=true and classification to one of: "EXPENSE", "INCOME", "TRANSFER".
                    - Credit card bill payments / repayments from a bank account to a credit card should use classification="TRANSFER" (accountId=source bank, toAccountId=credit card).
                    - Self-transfers, FAST / PayNow / GIRO transfers, and e-wallet top-ups between two accounts in the User Accounts list MUST also use classification="TRANSFER" (accountId=source account, toAccountId=destination account). Never classify an own-account transfer as "INCOME" or "Reimbursement".
